@@ -1,15 +1,10 @@
 # Setup
 ## Steps to create React App protected by Shibboleth with OAuth 2 Connect
 1. Create configuration in as-aws-test(prod) to create Cognito User Pool utilizing terraform-aws-cognito module
-2. Provide your locustfile.py config
-3. Upload locustfile.py to S3 bucket
-4. Add custom role for task definition for S3 access
-5. Modules to run 
-* cognito
-* cloudfront
-* alias
-* acm
-6. Register the application to Shibboleth IDP by contacting Shibboleth service manager
+2. Create configuration in as-aws-test(prod) to create ACM utilizing terraform-aws-acm-certificate module
+3. Create configuration in as-aws-test(prod) to create Cloudfront utilizing terraform-aws-cloudfront-distribution module
+4. Create configuration in as-aws-test(prod) to create Domain alias utilizing terraform-aws-alias module
+5. Register the application to Shibboleth IDP by contacting Shibboleth service manager
 
 ## Create configuration in as-aws-test(prod) to create Cognito User Pool utilizing terraform-aws-cognito module
 
@@ -90,65 +85,116 @@ attribute_mapping = {
 }
 ```
 
+## Create configuration in as-aws-test(prod) to create ACM utilizing terraform-aws-acm-certificate module
 
-## Write your locustfile.py config
-Use the Locust documentation to learn how to write locust configuration file at https://docs.locust.io/en/stable/.
+Note that the certificate should be created in both us-east-1 and us-east-2 region. 
 
-Sample locustfile.py at https://docs.locust.io/en/stable/quickstart.html#example-locustfile-py
-
-```
-from locust import HttpLocust, TaskSet
-
-def login(l):
-    l.client.post("/login", {"username":"ellen_key", "password":"education"})
-
-def logout(l):
-    l.client.post("/logout", {"username":"ellen_key", "password":"education"})
-
-def index(l):
-    l.client.get("/")
-
-def profile(l):
-    l.client.get("/profile")
-
-class UserBehavior(TaskSet):
-    tasks = {index: 2, profile: 1}
-
-    def on_start(self):
-        login(self)
-
-    def on_stop(self):
-        logout(self)
-
-class WebsiteUser(HttpLocust):
-    task_set = UserBehavior
-    min_wait = 5000
-    max_wait = 9000
-```
-
-
-## Upload locustfile.py to S3 bucket directory
-You need to upload the locustfile.py to a S3 bucket. Note that the locust config file need to be named `locustfile.py` and it has to be the only file in the directory.   
-
-
-Example locustfile.py in S3 bucket  
-```
-s3://cis-test-illinois/public/locust/cisapp1/locustfile.py
-```
-
-Example of above locustfile.py as environment variable in containers.json
-```
-LOCUST_CONFIG_PATH", "value" : "cis-test-illinois/public/locust/cisapp1/locustfile.py
-```
-
-## Add custom role for task definition for S3 access
-
-Example role is added to the task_definition block in terraform.tfvars. If you need a further assistance, please contact Cloud Migration team.
+Sample terraform.tfvars for us-east-2
 
 ```
-task_definition {
-  cpu    = "1024"
-  memory = "2048"
-  task_role_arn = "arn:aws:iam::224588347132:role/cisFgBatchS3Access"
+terragrunt = {
+  include {
+    path = "${find_in_parent_folders()}"
+  }
+
+  terraform {
+    source = "git::git@github.com:techservicesillinois/terraform-aws-acm-certificate.git//?ref=v1.0.2"
+  }
+}
+
+hostname = "directory-editor-tf"
+
+tags = {
+  environment = "test", 
+  owner = "Scrum Team D" 
+}
+```
+
+Sample terraform.tfvars to create a certificate in us-east-1. Note that create_route53_record is set false because a certificate in us-east-2 already created route53 record. 
+
+```
+terragrunt = {
+  include {
+    path = "${find_in_parent_folders()}"
+  }
+
+  terraform {
+    source = "git::git@github.com:techservicesillinois/terraform-aws-acm-certificate.git//?ref=v1.0.2"
+  }
+}
+
+hostname = "directory-editor-tf"
+
+create_route53_record = false
+
+tags = {
+  environment = "test", 
+  owner = "Scrum Team D" 
+}
+
+```
+
+## Create configuration in as-aws-test(prod) to create Cloudfront utilizing terraform-aws-cloudfront-distribution module
+
+Sample terraform.tfvars. Note the value of certificate_arn should be from the certificate we created in us-east-1 at the step above.
+
+```
+terragrunt = {
+  include {
+    path = "${find_in_parent_folders()}"
+  }
+
+  terraform {
+    source = "git::git@github.com:techservicesillinois/terraform-aws-cloudfront-distribution.git//?ref=v1.0.0"
+  }
+}
+
+aliases = [ "directory-editor-tf.as-test.techservices.illinois.edu"]
+name    = "directory-editor-tf"
+certificate_arn = "arn:aws:acm:us-east-1:224588347132:certificate/40d3352c-3e80-402f-b656-3c474a1b53f8"
+hostname = "directory-editor-tf.as-test.techservices.illinois.edu"
+
+
+# This TTL are for testing only
+# TTL values
+default_ttl = 0
+max_ttl = 0
+min_ttl = 0
+```
+
+## Create configuration in as-aws-test(prod) to create Domain alias utilizing terraform-aws-alias module
+
+Example terraform.tfvars. Note cloudfront_domain can be found from the cloudfront AWS console created at the above step and zone_id is set by default 'Z2FDTNDATAQYW2', which is the HostedZoneId for cloudfront distribution. 
+  
+```
+terragrunt = {
+  include {
+    path = "${find_in_parent_folders()}"
+  }
+
+  terraform {
+    source = "git::git@github.com:techservicesillinois/terraform-aws-alias.git//?ref=v1.0.0"
+  }
+}
+
+hostname = "directory-editor-tf"
+domain   = "as-test.techservices.illinois.edu"
+cloudfront_domain = "d355upuvdmfom8.cloudfront.net"
+
+```
+
+## Register the application to Shibboleth IDP by contacting Shibboleth service manager
+
+Currently, registering the application to the Shibboleth IDP is done manually by the Shibboleth service manager. Please make sure to provide the below details when you request the application to register.
+
+Sample identity provider details
+
+```
+provider_details = {
+  authorize_scopes = "openid profile email"
+  client_id        = "directory-editor-tf"
+  client_secret    = "secret"
+  attributes_request_method = "POST"
+  oidc_issuer      = "https://shibboleth-test.techservices.illinois.edu"
 }
 ```
