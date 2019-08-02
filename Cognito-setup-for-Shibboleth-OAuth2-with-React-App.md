@@ -1,47 +1,19 @@
 # Setup
 ## Steps to create React App protected by Shibboleth with OAuth 2 Connect
-1. Create configuration in as-aws-test(prod) to launch Locust as a Fargate service utilizing terraform-aws-ecs-service module. 
+1. Create configuration in as-aws-test(prod) to create Cognito User Pool utilizing terraform-aws-cognito module
 2. Provide your locustfile.py config
 3. Upload locustfile.py to S3 bucket
 4. Add custom role for task definition for S3 access
-5. 
+5. Modules to run 
+* cognito
+* cloudfront
+* alias
+* acm
+6. Register the application to Shibboleth IDP by contacting Shibboleth service manager
 
+## Create configuration in as-aws-test(prod) to create Cognito User Pool utilizing terraform-aws-cognito module
 
-## Create configuration in as-aws-test(prod) to launch Locust as a Fargate service utilizing terraform-aws-ecs-service module
-
-Create terraform.tfvars and containers.json in as-aws-test (prod). Note two environment variables in containers.json need to be provided. 
-
-One is the URL of the host that we will perform a load testing against and the other is the S3 bucket path that stores locustfile.py. 
-
-Sample containers.json is below and note that we provide environment variables in the file.
-
-```
-[{
-  "name": "locust",
-  "image": "224588347132.dkr.ecr.us-east-2.amazonaws.com/locust:latest",
-  "portMappings": [
-    {
-      "containerPort": 8089,
-      "protocol": "tcp"
-    }
-  ],
-  "logConfiguration": {
-    "logDriver": "awslogs",
-    "options": {
-      "awslogs-group": "/service/cis",
-      "awslogs-region": "us-east-2",
-      "awslogs-stream-prefix": "cisapp1-performance"
-    }
-  },
-  "environment" : [
-    { "name" : "LOCUST_TARGET", "value" : "https://courses.as-test.techservices.illinois.edu/cisapp" },
-    { "name" : "LOCUST_CONFIG_PATH", "value" : "cis-test-illinois/public/locust/cisapp1/locustfile.py" }
-  ]
-}]
-
-```
-
-Sample terraform.tfvars
+Create terraform.tfvars in as-aws-test (prod). Note that the content of federation settings need to be communicated with Shibboleth service admin. Sample terraform.tfvars is below.
 
 ```
 terragrunt = {
@@ -50,52 +22,71 @@ terragrunt = {
   }
 
   terraform {
-    source = "git@github.com:techservicesillinois/terraform-aws-ecs-service?ref=v1.0.0"
+    source = "git::git@github.com:techservicesillinois/terraform-aws-cognito.git//?ref=v1.0.0"
   }
 }
 
-# Service Name
-name = "cisapp1-performance"
-cluster = "cis"
+name = "directory-editor-tf"
 
-#   Load balancer configuration.
-load_balancer {
-  name               = "public2"
-  port               = "443"
-  container_name     = "locust"
-  container_port     = "8089"
-  host_header        = "performance.as-test.techservices.illinois.edu"
-  path_pattern       = "/*"
+##########################################################################
+# App client settings
+##########################################################################
+
+client_name = "directory-editor-tf"
+
+allowed_oauth_flows = [
+  "code"
+]
+
+allowed_oauth_scopes = [
+  "email", 
+  "openid", 
+  "profile"
+]
+
+callback_urls = [
+  "http://localhost:3000"
+]
+
+supported_identity_providers = [
+  "shibboleth-test"
+]
+
+domain_name = "directory-editor-tf"
+
+resource_server_identifier = "https://directory-editor.as-test.techservices.illinois.edu"
+resource_server_name = "directory-editor-tf"
+
+resource_server_scope = [
+  {
+    scope_name = "read"
+    scope_description = "Read scope"
+  },
+  {
+    scope_name = "write"
+    scope_description = "Write scope"
+  }
+] 
+
+##########################################################################
+# Federation settings
+##########################################################################
+
+provider_name = "shibboleth-test"
+provider_type = "OIDC"
+
+provider_details = {
+  authorize_scopes = "openid profile email"
+  client_id        = "directory-editor-tf"
+  client_secret    = "secret"
+  attributes_request_method = "POST"
+  oidc_issuer      = "https://shibboleth-test.techservices.illinois.edu"
 }
 
-alias {
-    domain   = "as-test.techservices.illinois.edu"
-    hostname = "performance"
-    lb_name  = "public2"
-}
-
-#   Network configuration; services deployed in Fargate normally private subnets.
-network_configuration {
-  vpc                  = "techservicesastest2-vpc"
-  tier                 = "public"
-  assign_public_ip     = "true"
-}
-
-health_check {
-  healthy_threshold   = "5"
-  unhealthy_threshold = "2"
-  interval            = "30"
-  matcher             = "200,302"
-  path                = "/"
-  port                = "8089"
-  protocol            = "HTTP"
-  timeout             = "5"
-}
-
-task_definition {
-  cpu    = "1024"
-  memory = "2048"
-  task_role_arn = "arn:aws:iam::224588347132:role/cisFgBatchS3Access"
+attribute_mapping = {
+  profile  = "preferred_username",
+  mail     = "email",
+  username = "sub"
 }
 ```
 
